@@ -37,9 +37,28 @@ jobs:
             -o dist/echproxy.aar \
             .
 
-      - name: Upload Android AAR
+      - name: Upload Go runtime AAR
         uses: actions/upload-artifact@v4
         with:
-          name: echproxy-android-arm64-${{ github.sha }}
+          name: echproxy-runtime-arm64-${{ github.sha }}
           path: dist/echproxy.aar
+          if-no-files-found: error
+
+      - name: Set up JDK for Android library
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android lifecycle library
+        run: gradle :android:assembleRelease
+
+      - name: Upload Android lifecycle AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: ech-android-lifecycle-arm64-${{ github.sha }}
+          path: android/build/outputs/aar/*.aar
           if-no-files-found: error
