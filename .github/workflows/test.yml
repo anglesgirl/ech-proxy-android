@@ -53,6 +53,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Prepare Go runtime for lifecycle library
+        run: |
+          mkdir -p android/libs android/src/main/jniLibs
+          unzip -p dist/echproxy.aar classes.jar > android/libs/echproxy.jar
+          unzip -q -o dist/echproxy.aar 'jni/*' -d /tmp/echproxy-runtime
+          cp -R /tmp/echproxy-runtime/jni/. android/src/main/jniLibs/
+
       - name: Build Android lifecycle library
         run: gradle :android:assembleRelease
 

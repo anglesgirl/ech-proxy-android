@@ -27,5 +27,6 @@ kotlin {
 }
 
 dependencies {
-    implementation(files("../dist/echproxy.aar"))
+    // CI extracts gomobile's classes.jar here before this module is compiled.
+    implementation(files("libs/echproxy.jar"))
 }
