@@ -342,6 +342,13 @@ var hopByHop = map[string]bool{
 }
 
 func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Standard HTTP proxy CONNECT is required by OkHttp and media clients.
+	// The tunnel is terminated here so the upstream TLS handshake can use ECH.
+	if r.Method == http.MethodConnect {
+		h.handleConnect(w, r)
+		return
+	}
+
 	// X-Ech-Target lets the app route other hosts (e.g. a translation API)
 	// through the same DoH + ECH path instead of the poisoned system resolver.
 	target := h.target
@@ -394,6 +401,76 @@ func (h *proxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+func (h *proxyHandler) handleConnect(w http.ResponseWriter, r *http.Request) {
+	hostport := r.Host
+	if hostport == "" {
+		http.Error(w, "echproxy: missing CONNECT host", http.StatusBadRequest)
+		return
+	}
+	host := hostport
+	if hh, _, err := net.SplitHostPort(hostport); err == nil {
+		host = hh
+	}
+	if !isTargetHost(host) {
+		http.Error(w, "echproxy: invalid CONNECT host", http.StatusBadRequest)
+		return
+	}
+
+	t, err := transportFor(host)
+	if err != nil {
+		http.Error(w, "echproxy: transport for "+host+": "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	dialAddr := hostport
+	if _, _, err := net.SplitHostPort(hostport); err != nil {
+		dialAddr = net.JoinHostPort(host, "443")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), dialTimeout)
+	upstream, err := t.DialTLSContext(ctx, "tcp", dialAddr)
+	cancel()
+	if err != nil {
+		setStatus("CONNECT %s failed: %v", host, err)
+		http.Error(w, "echproxy: CONNECT "+host+": "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer upstream.Close()
+
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "echproxy: hijacking not supported", http.StatusInternalServerError)
+		return
+	}
+	clientConn, buf, err := hj.Hijack()
+	if err != nil {
+		http.Error(w, "echproxy: hijack failed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer clientConn.Close()
+	if _, err := buf.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	if err := buf.Flush(); err != nil {
+		return
+	}
+
+	done := make(chan struct{}, 2)
+	go func() {
+		defer func() { done <- struct{}{} }()
+		_, _ = io.Copy(upstream, buf)
+		if tc, ok := upstream.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		_, _ = io.Copy(buf, upstream)
+		if tc, ok := clientConn.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}()
+	<-done
 }
 
 // isTargetHost accepts DNS host names only. The header is intentionally not a
