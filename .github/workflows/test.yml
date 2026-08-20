@@ -63,6 +63,18 @@ jobs:
       - name: Build Android lifecycle library
         run: gradle :android:assembleRelease
 
+      - name: Merge gomobile binding into lifecycle AAR
+        run: |
+          AAR=android/build/outputs/aar/android-release.aar
+          mkdir -p /tmp/ech-classes/api /tmp/ech-classes/runtime /tmp/ech-classes/merged
+          unzip -q "$AAR" classes.jar -d /tmp/ech-classes/api
+          unzip -q dist/echproxy.aar classes.jar -d /tmp/ech-classes/runtime
+          unzip -q /tmp/ech-classes/api/classes.jar -d /tmp/ech-classes/merged
+          unzip -q /tmp/ech-classes/runtime/classes.jar -d /tmp/ech-classes/merged
+          (cd /tmp/ech-classes/merged && zip -q -r ../classes.jar .)
+          zip -q -d "$AAR" classes.jar
+          (cd /tmp/ech-classes && zip -q "$OLDPWD/$AAR" classes.jar)
+
       - name: Upload Android lifecycle AAR
         uses: actions/upload-artifact@v4
         with:
